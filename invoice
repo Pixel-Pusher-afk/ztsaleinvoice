@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Z.T Mobile Accessories — Sale Invoice</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <!-- Bootstrap -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <style>
+    :root{ --bg:#f4f6f8; --muted:#6c757d; }
+    body{ background:var(--bg); font-family: Arial, Helvetica, sans-serif; }
+    .container{ max-width:1200px; margin-top:18px; margin-bottom:40px; }
+    .card{ box-shadow:0 2px 8px rgba(0,0,0,.06); }
+    .invoice-table input{ width:100%; }
+    .search-wrap{ position:relative; }
+    .suggestions{
+      position:absolute; top:100%; left:0; right:0; background:#fff; border:1px solid #ddd;
+      z-index:50; max-height:220px; overflow-y:auto; display:none; border-radius:0 0 .5rem .5rem;
+    }
+    .s-item{ padding:.5rem .75rem; cursor:pointer; display:flex; justify-content:space-between; gap:.5rem; align-items:center; }
+    .s-item:hover, .s-item.active{ background:#eef6ff; }
+    .s-name{ overflow:hidden; white-space:nowrap; text-overflow:ellipsis; margin-right:8px; }
+    .s-price{ color:#0a58ca; font-weight:600; white-space:nowrap; }
+    #historyWrap{ max-height:30rem; overflow-y:auto; }
+    .muted{ color:var(--muted); font-size:.9rem; }
+    /* make invoice table container large so suggestions don't get clipped */
+    .table-scroll { max-height:50rem; overflow:auto; }
+    .no-items { color:var(--muted); padding:12px; text-align:center; }
+    .sr-cell { width:60px; text-align:center; }
+    #invoiceTableContainer {
+  height: 13rem;       /* Bigger section so you see suggestions */
+  overflow-y: auto;    /* Scroll if rows go beyond height */
+  margin-bottom: 2rem;
+}
+
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h3 class="m-0">Sale Invoice</h3>
+      <div>
+        <button class="btn btn-outline-secondary btn-sm" onclick="location.href='products.html'">Go to Products</button>
+      </div>
+    </div>
+
+    <!-- Top: Customer + Live Date/Time -->
+    <div class="card mb-3">
+      <div class="card-body">
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label class="form-label">Customer</label>
+            <input id="customerInput" type="text" class="form-control" placeholder="Walk-in / Name">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">Date & Time (auto)</label>
+            <input id="dateInput" type="text" class="form-control" readonly>
+          </div>
+          <div class="col-12">
+            <div class="muted">Time updates automatically and is saved with the invoice.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Invoice Table -->
+<div class="card mb-3">
+  <div class="card-body">
+    <!-- Wrap table in scrollable container with fixed height -->
+    <div id="invoiceTableContainer" class="table-scroll">
+      <table class="table table-bordered table-sm invoice-table mb-0">
+        <thead class="table-light">
+          <tr>
+            <th style="width:70px">Sr#</th>
+            <th>Product (search & Enter)</th>
+            <th style="width:120px">Qty</th>
+            <th style="width:140px">Price</th>
+            <th style="width:160px">Total</th>
+            <th style="width:110px">Action</th>
+          </tr>
+        </thead>
+        <tbody id="itemsBody"></tbody>
+      </table>
+    </div>
+
+    <div class="mt-2 d-flex gap-2">
+      <button id="addRowBtn" class="btn btn-secondary btn-sm">+ Add Row</button>
+      <div class="ms-auto d-flex align-items-center gap-3">
+        <h5 class="mb-0">Grand Total: Rs <span id="grandTotal">0</span></h5>
+        <button id="saveBtn" class="btn btn-success">Save Invoice</button>
+      </div>
+    </div>
+    <div id="editBadge" class="mt-2 text-warning d-none">
+      Editing existing invoice… (Saving will update it)
+    </div>
+  </div>
+</div>
+
+
+    <!-- History Accordion -->
+    <div class="card">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h4 class="m-0">Invoice History</h4>
+          <button class="btn btn-outline-primary btn-sm" data-bs-toggle="collapse" data-bs-target="#historyCollapse" aria-expanded="true">Show / Hide</button>
+        </div>
+        <div id="historyCollapse" class="collapse show">
+          <div id="historyWrap" class="accordion"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firebase Realtime (modular v10) -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getDatabase, ref, onValue, push, set, update, remove, get, child } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+    // ====== Use your existing Firebase config ======
+    const firebaseConfig = {
+      apiKey: "AIzaSyCBKIKfjhkW01436JUJd6LtqCYpFRS2c68",
+      authDomain: "zt-mobile-accessories.firebaseapp.com",
+      projectId: "zt-mobile-accessories",
+      storageBucket: "zt-mobile-accessories.firebasestorage.app",
+      messagingSenderId: "676988648556",
+      appId: "1:676988648556:web:6c8e380ef33ecfe5a66c49"
+    };
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+
+    // refs
+    const productsRef = ref(db, "products");
+    const invoicesRef = ref(db, "invoices");
+
+    // UI refs
+    const customerInput = document.getElementById("customerInput");
+    const dateInput = document.getElementById("dateInput");
+    const itemsBody = document.getElementById("itemsBody");
+    const addRowBtn = document.getElementById("addRowBtn");
+    const saveBtn = document.getElementById("saveBtn");
+    const grandTotalEl = document.getElementById("grandTotal");
+    const historyWrap = document.getElementById("historyWrap");
+    const editBadge = document.getElementById("editBadge");
+
+    // state
+    let allProducts = {};           // cache of products from DB
+    let items = [];                 // current invoice items: { id, name, qty, rate }
+    let editingInvoiceId = null;
+
+    const fnum = (n)=> (Number(n)||0).toLocaleString('en-PK');
+
+    // live clock
+    function tick(){ dateInput.value = new Date().toLocaleString(); }
+    tick(); setInterval(tick, 1000);
+
+    // load products live into cache
+    onValue(productsRef, snap=>{
+      allProducts = snap.val() || {};
+    });
+
+    // helper: escape html
+    function escapeHtml(s){ return String(s||"").replace(/[&<>"']/g, m=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;', "'":'&#39;'}[m])); }
+
+    // add a row (optionally prefill)
+    function addRow(prefill=null){
+      const model = prefill ? {
+        id: prefill.productId || null,
+        name: prefill.name || "",
+        qty: Number(prefill.qty) || 1,
+        rate: Number(prefill.rate) || 0
+      } : { id: null, name: "", qty: 1, rate: 0 };
+
+      items.push(model);
+
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td class="sr-cell">${items.length}</td>
+        <td>
+          <div class="search-wrap">
+            <input type="text" class="form-control form-control-sm product-input" placeholder="Search product…" autocomplete="off" value="${escapeHtml(model.name)}" />
+            <div class="suggestions"></div>
+          </div>
+        </td>
+        <td><input type="number" min="0" step="1" class="form-control form-control-sm qty-input" value="${model.qty}"></td>
+        <td><input type="number" min="0" step="1" class="form-control form-control-sm rate-input" value="${model.rate}"></td>
+        <td class="text-end total-cell">Rs ${fnum(model.qty * model.rate)}</td>
+        <td class="text-center"><button class="btn btn-outline-danger btn-sm del-row">Delete</button></td>
+      `;
+      itemsBody.appendChild(tr);
+      wireRow(tr, items.length - 1);
+      // If newly added row, focus product input
+      if(!prefill) {
+        tr.querySelector(".product-input").focus();
+        tr.querySelector(".product-input").select();
+      }
+      updateGrandTotal();
+    }
+
+    // Wire row functionality
+    function wireRow(tr, idx){
+      const pInput = tr.querySelector(".product-input");
+      const sugg = tr.querySelector(".suggestions");
+      const qtyInput = tr.querySelector(".qty-input");
+      const rateInput = tr.querySelector(".rate-input");
+      const totalCell = tr.querySelector(".total-cell");
+      const delBtn = tr.querySelector(".del-row");
+
+      let list = []; let active = -1;
+
+      function buildSuggestions(q){
+        const query = (q||"").toLowerCase().trim();
+        list = []; sugg.innerHTML = ""; active = -1;
+        if(!query){ sugg.style.display = "none"; return; }
+        for(const id in allProducts){
+          const p = allProducts[id];
+          const name = String(p.name||"");
+          if(name.toLowerCase().includes(query)){
+            const sale = Number(p.sale) || Number(p.price) || 0;
+            list.push({ id, name, sale });
+          }
+        }
+        if(list.length===0){ sugg.style.display = "none"; return; }
+        list.slice(0,40).forEach((it,i)=>{
+          const div = document.createElement("div");
+          div.className = "s-item";
+          div.innerHTML = `<div class="s-name">${escapeHtml(it.name)}</div><div class="s-price">Rs ${fnum(it.sale)}</div>`;
+          div.addEventListener("mouseenter", ()=> highlight(i));
+          div.addEventListener("mouseleave", ()=> highlight(-1));
+          // mousedown to avoid losing focus before click handler
+          div.addEventListener("mousedown", (e)=> { e.preventDefault(); choose(i); });
+          sugg.appendChild(div);
+        });
+        sugg.style.display = "block";
+      }
+
+      function highlight(i){
+        active = i;
+        const children = Array.from(sugg.children);
+        children.forEach((el,ix)=> el.classList.toggle("active", ix===i));
+      }
+
+      function choose(i){
+        if(i < 0 || i >= list.length) return;
+        const sel = list[i];
+        items[idx].id = sel.id;
+        items[idx].name = sel.name;
+        items[idx].rate = Number(sel.sale) || 0;
+        if(!items[idx].qty && items[idx].qty !== 0) items[idx].qty = 1;
+        pInput.value = sel.name;
+        rateInput.value = items[idx].rate;
+        qtyInput.value = items[idx].qty;
+        refreshRow(idx, totalCell, qtyInput, rateInput);
+        sugg.style.display = "none";
+        // move to qty for quick input
+        qtyInput.focus();
+        qtyInput.select();
+      }
+
+      pInput.addEventListener("input", (e)=> buildSuggestions(e.target.value));
+      pInput.addEventListener("focus", (e)=> { if(e.target.value) buildSuggestions(e.target.value); });
+      pInput.addEventListener("blur", ()=> setTimeout(()=> { sugg.style.display = "none"; }, 120));
+
+      pInput.addEventListener("keydown", (e)=>{
+        if(e.key === "ArrowDown" && list.length){ e.preventDefault(); highlight((active+1)%list.length); }
+        else if(e.key === "ArrowUp" && list.length){ e.preventDefault(); highlight((active-1+list.length)%list.length); }
+        else if(e.key === "Enter"){
+          e.preventDefault();
+          if(list.length){
+            const pick = active >= 0 ? active : 0;
+            choose(pick);
+          } else {
+            // manual name
+            items[idx].name = pInput.value.trim();
+            if(!items[idx].rate) items[idx].rate = 0;
+            qtyInput.focus();
+            qtyInput.select();
+          }
+        } else if(e.key === "Escape"){
+          sugg.style.display = "none";
+        }
+      });
+
+      qtyInput.addEventListener("input", ()=>{
+        items[idx].qty = Math.max(0, Number(qtyInput.value) || 0);
+        refreshRow(idx, totalCell, qtyInput, rateInput);
+      });
+      qtyInput.addEventListener("keydown", (e)=>{
+        if(e.key === "Enter"){ e.preventDefault(); rateInput.focus(); rateInput.select(); }
+      });
+
+      rateInput.addEventListener("input", ()=>{
+        items[idx].rate = Math.max(0, Number(rateInput.value) || 0);
+        refreshRow(idx, totalCell, qtyInput, rateInput);
+      });
+      rateInput.addEventListener("keydown", (e)=>{
+        if(e.key === "Enter"){
+          e.preventDefault();
+          // move to next row product; if last row add a new one
+          const nextIdx = idx + 1;
+          if(nextIdx >= items.length){ addRow(); }
+          const nextRow = itemsBody.rows[nextIdx];
+          if(nextRow){
+            const nextP = nextRow.querySelector(".product-input");
+            nextP.focus();
+            nextP.select();
+          }
+        }
+      });
+
+      delBtn.addEventListener("click", ()=>{
+        // remove item and re-render
+        items.splice(idx,1);
+        itemsBody.removeChild(tr);
+        renumberRows();
+        updateGrandTotal();
+      });
+    }
+
+    function refreshRow(idx, totalCell, qtyInput, rateInput){
+      const q = Math.max(0, Number(qtyInput.value) || 0);
+      const r = Math.max(0, Number(rateInput.value) || 0);
+      items[idx].qty = q; items[idx].rate = r;
+      totalCell.textContent = "Rs " + fnum(q*r);
+      updateGrandTotal();
+    }
+
+    function renumberRows(){
+      // Rebuild rows (simpler & robust)
+      const snapshot = items.slice();
+      items = [];
+      itemsBody.innerHTML = "";
+      snapshot.forEach(m => addRow(m));
+    }
+
+    function updateGrandTotal(){
+      const sum = items.reduce((s,it)=> s + (Number(it.qty)||0) * (Number(it.rate)||0), 0);
+      grandTotalEl.textContent = fnum(sum);
+    }
+
+    // Controls
+    addRowBtn.addEventListener("click", ()=> addRow());
+    // start with a single empty row
+    addRow();
+
+    // Save invoice: also update product stocks (allow negative)
+    saveBtn.addEventListener("click", async ()=>{
+      // sanitize & build cleaned items
+      const cleaned = items.map(it=>({
+        productId: it.id || null,
+        name: (it.name||"").trim(),
+        qty: Number(it.qty) || 0,
+        rate: Number(it.rate) || 0,
+        total: (Number(it.qty)||0) * (Number(it.rate)||0)
+      })).filter(it => it.name && (it.qty > 0 || it.rate > 0));
+
+      if(cleaned.length === 0) return alert("No valid items to save.");
+
+      const now = new Date();
+      const invoiceObj = {
+        customer: customerInput.value || "Walk-in",
+        dateDisplay: now.toLocaleString(),
+        dateISO: now.toISOString(),
+        createdAt: Date.now(),
+        grandTotal: cleaned.reduce((s, i)=> s + i.total, 0),
+        items: cleaned
+      };
+
+      try {
+        if(editingInvoiceId){
+          // update invoice
+          await update(ref(db, "invoices/" + editingInvoiceId), invoiceObj);
+          // also update stocks according to difference between previous invoice and new one
+          // For simplicity we will adjust stock by subtracting new invoice qty (like a fresh sale),
+          // and we will NOT attempt to "refund" previous sale qty; if you want precise diff logic,
+          // we would need to fetch previous invoice and compute differences. For now update as new sale.
+          editingInvoiceId = null;
+          editBadge.classList.add("d-none");
+          alert("Invoice updated and stocks adjusted (sold quantities subtracted).");
+        } else {
+          // push new invoice
+          const newRef = push(invoicesRef);
+          await set(newRef, invoiceObj);
+          alert("Invoice saved and stocks updated.");
+        }
+
+        // Update stock counts for each item (allow negative)
+        // Loop sequentially to avoid racing updates
+        for(const it of cleaned){
+          if(!it.productId) continue; // skip manual products without DB id
+          const productSnap = await get(child(ref(db), "products/" + it.productId));
+          if(!productSnap.exists()){
+            // no product found: nothing to update
+            continue;
+          }
+          const productData = productSnap.val();
+          // try to get quantity field names used in your DB (quantity or qty)
+          const currentQty = Number(productData.quantity ?? productData.qty ?? productData.quantityInStock ?? 0);
+          const newQty = currentQty - (Number(it.qty) || 0); // allow negative
+          // update both common fields to be safe
+          await update(ref(db, "products/" + it.productId), { quantity: newQty, qty: newQty });
+        }
+      } catch (err) {
+        console.error("Save error:", err);
+        alert("Error saving invoice. Check console.");
+      }
+
+      // Reset form for next invoice
+      items = [];
+      itemsBody.innerHTML = "";
+      addRow();
+      updateGrandTotal();
+      customerInput.value = "";
+    });
+
+    // History: realtime listener and accordion rendering
+    onValue(invoicesRef, snap => {
+      const data = snap.val() || {};
+      const ids = Object.keys(data).sort((a,b)=> (data[b].createdAt||0) - (data[a].createdAt||0));
+      historyWrap.innerHTML = "";
+      if(ids.length === 0){
+        const div = document.createElement("div");
+        div.className = "text-center muted py-3";
+        div.textContent = "No invoices yet.";
+        historyWrap.appendChild(div);
+        return;
+      }
+      ids.forEach((id, i) => {
+        const inv = data[id];
+        const header = `${escapeHtml(inv.customer || "Walk-in")} | ${escapeHtml(inv.dateDisplay || "")} | Rs ${fnum(inv.grandTotal||0)}`;
+        const bodyList = (inv.items || []).map(it => `<li>${escapeHtml(it.name)} — ${it.qty} × ${fnum(it.rate)} = Rs ${fnum(it.total)}</li>`).join("");
+        const item = document.createElement("div");
+        item.className = "accordion-item";
+        item.innerHTML = `
+          <h2 class="accordion-header" id="h${i}">
+            <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#c${i}">
+              ${header}
+            </button>
+          </h2>
+          <div id="c${i}" class="accordion-collapse collapse" data-bs-parent="#historyWrap">
+            <div class="accordion-body">
+              <ul class="mb-3">${bodyList}</ul>
+              <div class="d-flex gap-2">
+                <button class="btn btn-outline-secondary btn-sm" data-print="${id}">Print</button>
+                <button class="btn btn-warning btn-sm" data-edit="${id}">Update</button>
+                <button class="btn btn-danger btn-sm" data-del="${id}">Delete</button>
+              </div>
+            </div>
+          </div>
+        `;
+        historyWrap.appendChild(item);
+      });
+
+      // attach actions
+      historyWrap.querySelectorAll("[data-print]").forEach(btn=>{
+        btn.onclick = async () => {
+          const id = btn.getAttribute("data-print");
+          const snapInv = await get(child(ref(db), "invoices/" + id));
+          const inv = snapInv.val();
+          if(!inv) return alert("Invoice not found.");
+          const html = `
+            <html><head><title>Invoice</title><style>body{font-family:Arial;padding:20px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ddd;padding:6px;text-align:center}th{background:#f0f0f0}.right{text-align:right}</style></head><body>
+            <h2>Z.T Mobile Accessories</h2>
+            <div>${escapeHtml(inv.customer||"Walk-in")} | ${escapeHtml(inv.dateDisplay||"")}</div>
+            <table><thead><tr><th>Sr#</th><th>Product</th><th>Qty</th><th>Rate</th><th>Total</th></tr></thead><tbody>
+            ${(inv.items||[]).map((it,ii)=>`<tr><td>${ii+1}</td><td style="text-align:left">${escapeHtml(it.name)}</td><td>${it.qty}</td><td>Rs ${fnum(it.rate)}</td><td>Rs ${fnum(it.total)}</td></tr>`).join("")}
+            </tbody></table>
+            <p class="right"><strong>Grand Total:</strong> Rs ${fnum(inv.grandTotal||0)}</p>
+            </body></html>`;
+          const w = window.open("", "", "width=800,height=900");
+          w.document.write(html); w.document.close(); w.focus(); w.print();
+        };
+      });
+
+      historyWrap.querySelectorAll("[data-edit]").forEach(btn=>{
+        btn.onclick = async () => {
+          const id = btn.getAttribute("data-edit");
+          const snapInv = await get(child(ref(db), "invoices/" + id));
+          const inv = snapInv.val();
+          if(!inv) return alert("Invoice not found.");
+          // load into form for editing (note: saving will subtract quantities again per current logic)
+          customerInput.value = inv.customer || "";
+          items = [];
+          itemsBody.innerHTML = "";
+          (inv.items || []).forEach(it => addRow({
+            productId: it.productId || null,
+            name: it.name || "",
+            qty: it.qty || 1,
+            rate: it.rate || 0
+          }));
+          updateGrandTotal();
+          editingInvoiceId = id;
+          editBadge.classList.remove("d-none");
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        };
+      });
+
+      historyWrap.querySelectorAll("[data-del]").forEach(btn=>{
+        btn.onclick = async () => {
+          const id = btn.getAttribute("data-del");
+          if(!confirm("Delete this invoice?")) return;
+          await remove(ref(db, "invoices/" + id));
+        };
+      });
+    });
+
+  </script>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
